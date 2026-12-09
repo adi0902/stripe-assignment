@@ -1,0 +1,5 @@
+{
+  "watch": ["app.js", "webhookServer.js", "catalog.js", "routes", "services", "views", "public/js", ".env"],
+  "ext": "js,hbs,json,env",
+  "ignore": ["node_modules"]
+}

@@ -1,0 +1,38 @@
+{{#if title}}
+<div class="row justify-content-md-center">
+  <div class="col-6">
+    <div class="text-center mt-40">
+      <h1>
+        Checkout — Stripe Press
+      </h1>
+      <h5 class="text-secondary">
+        {{title}}
+      </h5>
+      <hr class="mt-40">
+      <div class="mt-20 text-info">
+        Total due: $<span class="amount" data-amount="{{amount}}"></span>
+      </div>
+    </div>
+    <div class="card box-shadow mt-40">
+      <div class="card-body">
+        <form id="payment-form" name="payment-form" data-publishable-key="{{publishableKey}}" data-item-id="{{itemId}}">
+          <div>
+            <label for="email">Email address</label>
+            <input type="email" class="form-control" id="email" name="email" placeholder="you@email.com">
+          </div>
+          <div id="payment-element" class="mt-20"></div>
+          <div id="payment-message" class="mt-20 text-danger" role="alert"></div>
+          <div class="mt-20">
+            <button id="submit" type="submit" class="btn btn-lg btn-block btn-primary" disabled>Pay $<span class="amount" data-amount="{{amount}}"></span></button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{{/if}}
+
+{{#if title}}
+<script src="https://js.stripe.com/v3/"></script>
+<script src="/js/stripe-checkout.js"></script>
+{{/if}}

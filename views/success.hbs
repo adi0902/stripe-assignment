@@ -1,0 +1,23 @@
+<main>
+{{#if paymentIntentId}}
+  <div class="mt-40 text-center text-success">
+    <h1>
+      <i class="far fa-check-circle"></i>
+      Success!
+    </h1>
+  </div>
+  <div class="mt-40 text-center">
+    <p class="text-secondary">Thanks for purchasing <strong>{{title}}</strong>.</p>
+    <p>Total charged: <strong>$<span class="amount" data-amount="{{amount}}"></span></strong></p>
+    <p class="text-secondary">Payment Intent ID: <code>{{paymentIntentId}}</code></p>
+    {{#unless fulfilled}}
+      <p class="text-muted small">Your payment has been received. Your order is being finalised and you will be notified shortly.</p>
+    {{/unless}}
+    <a href="/" class="btn btn-primary mt-20">Back to shop</a>
+  </div>
+{{else}}
+  <div class="mt-40 text-center">
+    <a href="/" class="btn btn-primary">Back to shop</a>
+  </div>
+{{/if}}
+</main>
