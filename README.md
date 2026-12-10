@@ -1,139 +1,135 @@
-# Stripe Press: book checkout with Stripe
+# Stripe Press: book checkout
 
-A small Node.js (Express) shop where a customer picks a book, pays with Stripe Elements, and sees a confirmation with the amount charged and the Stripe PaymentIntent ID (`pi_...`). Orders are fulfilled from a verified `payment_intent.succeeded` webhook, not from the browser redirect. The app uses Bootstrap for styling and has no database, so the three books are a hardcoded catalogue in `catalog.js`.
+This is a small Node.js shop. You pick a book, pay with Stripe Elements, and get a confirmation showing the amount charged and the PaymentIntent ID (`pi_...`). There are three books at $23, $25 and $28, all charged in USD. I started from the supplied Express boilerplate, so the books are still hardcoded and there is no database.
 
-The sections below cover: [how to run it](#1-build-configure-and-run), [how it works](#2-how-the-solution-works), [my approach and challenges](#3-approach-docs-used-and-challenges), and [how I would extend it](#4-how-i-would-extend-this-for-a-production-application).
+## 1. How to run it
 
-## 1. Build, configure and run
+You need Node.js 18 or newer, npm and a free Stripe account. Everything runs in test mode, so no real money moves.
 
-Requirements: Node.js (developed on v26; a current LTS release should also work), npm, and a free Stripe account (test mode only).
+1. Clone the repo and install the dependencies:
 
-**Quick start**
-
-1. Install dependencies and create your env file:
    ```
-   git clone https://github.com/mattmitchell6/sa-takehome-project-node.git && cd sa-takehome-project-node
+   git clone https://github.com/adi0902/stripe-assignment.git
+   cd stripe-assignment
    npm install
    cp sample.env .env
    ```
-2. Edit `.env` with your **test mode** keys from the [Stripe Dashboard](https://dashboard.stripe.com/test/apikeys):
+
+2. Open `.env` and add your test keys. Leave the webhook secret for now. It comes from the next step.
+
    ```
    STRIPE_SECRET_KEY=sk_test_...
    STRIPE_PUBLISHABLE_KEY=pk_test_...
-   STRIPE_WEBHOOK_SECRET=whsec_...      # from step 3
+   STRIPE_WEBHOOK_SECRET=whsec_...
    ```
-3. Install the [Stripe CLI](https://docs.stripe.com/stripe-cli) and start forwarding events to the webhook (leave this running in its own terminal):
+
+   You can find the first two in the [Stripe Dashboard](https://dashboard.stripe.com/test/apikeys). Switch to test mode, then go to Developers and API keys. Click Reveal to see the secret key.
+
+3. Install the [Stripe CLI](https://docs.stripe.com/stripe-cli). It forwards Stripe's events to your machine. Run this in its own terminal and leave it running:
+
    ```
    stripe login
    stripe listen --events payment_intent.succeeded --forward-to localhost:3001/webhook
    ```
-   It prints `Ready! Your webhook signing secret is whsec_...`. Copy that value into `STRIPE_WEBHOOK_SECRET` in `.env`.
-4. Start the app in another terminal:
+
+   It prints a `whsec_...` value. Paste that into `STRIPE_WEBHOOK_SECRET` in `.env`.
+
+4. Start the app in a second terminal:
+
    ```
-   npm run dev             # auto-restarts on file changes
-   # or: npm start         # plain node, no auto-restart
+   npm run dev
    ```
-   You should see `Getting served on port 3000` and `Webhook listener on port 3001`. If you see a warning that `STRIPE_WEBHOOK_SECRET` is not set, check step 2.
-5. Open [http://localhost:3000](http://localhost:3000), pick a book and pay with a test card.
 
-**Test cards** (any future expiry, any CVC, any postcode): `4242 4242 4242 4242` succeeds, `4000 0025 0000 3155` triggers 3D Secure authentication, and `4000 0000 0000 9995` is declined.
+5. Open [http://localhost:3000](http://localhost:3000) and buy a book. Use the test card `4242 4242 4242 4242` with any future expiry and any CVC. The card `4000 0025 0000 3155` triggers a 3D Secure check. The card `4000 0000 0000 9995` is declined.
 
-**Notes**
+**About the keys**
 
-- The app serves pages on port 3000 and the webhook listener on port 3001 (override with `PORT` and `WEBHOOK_PORT`).
-- `npm run dev` uses [nodemon](https://nodemon.io/) (config in `nodemon.json`) to restart the server when a `.js`, `.hbs` or `.json` file, or `.env`, changes. Refresh the browser to see changes. A restart clears the in-memory order store.
-- Without a valid `STRIPE_WEBHOOK_SECRET` the app still takes payments, but webhooks are rejected and orders are never fulfilled.
-- `.env` is git-ignored. Never commit the secret key.
-- Do not use `stripe trigger payment_intent.succeeded` as the main check. It works for connectivity, but the PaymentIntent it creates has none of our book details. A real checkout is the best test.
+- The publishable key (`pk_test_...`) is safe to use in the browser. The checkout page uses it to load Stripe.js and show the card form. On its own it cannot move money or read data.
+- The secret key (`sk_test_...`) has full access to the account, so it only lives on the server. My server uses it to create and look up PaymentIntents. Never commit it or put it in front-end code. If it leaks, roll it from the same Dashboard page.
+- The webhook secret (`whsec_...`) is not an API key. It lets my server check that a webhook really came from Stripe.
+- Only use `_test_` keys here. Live keys do not belong in this project.
 
-### Testing the webhook
+**Checking it worked.** After a purchase, the app terminal should print `Order fulfilled`. The `stripe listen` terminal should show a `200` for the webhook. You can also run `npm run replay-webhook`. It sends the same event twice, so you can see the duplicate being ignored.
 
-1. **Real purchase (best check).** With the app and `stripe listen` running, pay with `4242 4242 4242 4242`. The `stripe listen` terminal should show `[200] POST http://localhost:3001/webhook`, and the app log should show `Order fulfilled`.
-2. **Forged request.** `curl -i -XPOST localhost:3001/webhook -d '{}'` should return `400` (invalid signature).
-3. **Duplicate delivery.** Stripe may send the same event more than once. `npm run replay-webhook` sends the same signed event twice (or `npm run replay-webhook 5` for five times) using the secret in `.env`. The app log should show one `Order fulfilled` followed by `Duplicate webhook delivery ignored`.
+**If something goes wrong**
 
-## 2. How the solution works
+- Every webhook returns 400 and `Order fulfilled` never appears. The `whsec_...` in `.env` does not match the `stripe listen` that is running. Copy it again.
+- You see `stripe: command not found`. The CLI is not installed. On a Mac, run `brew install stripe/stripe-cli/stripe`.
+- `stripe listen` complains about events. Newer versions need the `--events` flag, as in step 3.
+- The Pay button stays disabled. Stripe.js probably did not load. Check your connection and refresh. The page shows a message under the form when this happens.
 
-**User flow**
+The app serves pages on port 3000 and listens for webhooks on port 3001. Orders are held in memory, so a restart clears them. `npm run dev` restarts whenever you save a file.
 
-1. `GET /` lists three books. Each links to `/checkout?item=<id>`.
-2. `GET /checkout` looks the item up in a server-side catalogue and renders the page with the Stripe publishable key.
-3. On load, the page calls `POST /create-payment-intent` with the item id and a fresh per-attempt idempotency key. The server looks up the price, creates a PaymentIntent (passing the key to Stripe as the `Idempotency-Key` header) and returns its `client_secret`.
-4. The browser mounts a Stripe **Payment Element** using that client secret. On submit it calls `stripe.confirmPayment()`, passing the customer's email as `receipt_email` and a `return_url`.
-5. Stripe processes the payment (handling any 3D Secure step) and redirects the browser to `/success?payment_intent=pi_...`. If the card is declined there is no redirect: the error appears under the form and the customer can try again.
-6. `GET /success` re-fetches the PaymentIntent from Stripe, checks `status === 'succeeded'`, and shows the book, the total charged and the PaymentIntent ID. If the webhook has not yet recorded the order, it adds a short "your order is being finalised" note. If the payment is still `processing` or did not succeed, it shows a message instead of a confirmation. **This page is display only and never fulfils an order.**
-7. Separately, Stripe sends a `payment_intent.succeeded` event to `POST /webhook` on the webhook port (3001). The server verifies the signature and then fulfils the order. **The webhook is the single source of truth for fulfilment**, so it still works if the customer closes the tab or loses their connection before step 5.
+## 2. How it works
 
-**Webhook responses.** `400` for a missing or invalid signature (nothing is processed); `200` for a valid event, including duplicates and event types the app ignores. Stripe treats any 2xx as delivered and retries anything else, so the endpoint only returns 2xx once an event is handled or deliberately ignored.
+When you click Pay, the browser asks my server to start a payment. The server works out the price from its own list. The browser only says which book it wants. The server then creates a PaymentIntent with Stripe and sends back the `client_secret`.
 
-If Stripe.js fails to load, or the browser cannot reach the server, the checkout page shows a message and the Pay button stays disabled until the card form is ready.
+The browser uses that secret to show Stripe's Payment Element. Card details go straight to Stripe and never touch my server. Stripe then redirects to the success page. That page asks Stripe for the PaymentIntent and shows the book, the total and the `pi_` ID.
 
-**Stripe APIs used**
+```
+Browser                    My server                     Stripe
+   |                           |                            |
+   | 1. choose a book          |                            |
+   |-------------------------->|                            |
+   |                           | 2. create PaymentIntent    |
+   |                           |--------------------------->|
+   |                           |<---- client_secret --------|
+   |<----- client_secret ------|                            |
+   |                           |                            |
+   | 3. card details + confirm (straight to Stripe)         |
+   |------------------------------------------------------->|
+   |<----- redirect to /success ----------------------------|
+   |                           |                            |
+   | 4. open /success          | 5. retrieve PaymentIntent  |
+   |-------------------------->|--------------------------->|
+   |<---- confirmation --------|<---- status: succeeded ----|
+   |                           |                            |
+   |                           |<-- 6. webhook: payment_intent.succeeded
+   |                           |    check signature, fulfil the order
+```
 
-- [PaymentIntents API](https://docs.stripe.com/api/payment_intents): `create` (server, with an idempotency key) and `retrieve` (server), with `automatic_payment_methods` enabled so the methods shown are controlled from the Dashboard.
-- [Webhooks](https://docs.stripe.com/webhooks): `stripe.webhooks.constructEvent` to verify the `Stripe-Signature` header, handling `payment_intent.succeeded`.
-- [Idempotent requests](https://docs.stripe.com/api/idempotent_requests): the `Idempotency-Key` header on PaymentIntent creation.
-- [Stripe.js / Payment Element](https://docs.stripe.com/payments/payment-element): `Stripe()`, `elements({ clientSecret })`, `elements.create('payment')` and `stripe.confirmPayment()` (client).
+Steps 4 and 5 only show the result. Step 6 is what actually fulfils the order. Stripe sends `payment_intent.succeeded` to my server, and the server checks the signature before doing anything.
 
-**Architecture**
+This means a closed tab or a dropped connection cannot leave a paid order unfulfilled. It also means nobody can fulfil an order just by visiting `/success`. Stripe can send the same event more than once, so fulfilment skips any PaymentIntent it has already handled.
 
-| Piece | Responsibility |
-| --- | --- |
-| `app.js` | Express setup and the home route. Starts the main server (port 3000) and the webhook server (port 3001). No Stripe code. |
-| `webhookServer.js` | Small dedicated Express app for the webhook. Runs in the same process so it shares the order store. |
-| `catalog.js` | The hardcoded books and prices (in cents). No Stripe code. |
-| `routes/payments.js` | The `/checkout`, `/create-payment-intent` and `/success` routes. Validates input, builds the idempotency key and calls the Stripe service. |
-| `routes/webhook.js` | `POST /webhook`. Verifies the signature, then fulfils the order on `payment_intent.succeeded`. |
-| `services/orders.js` | Order store and fulfilment logic, idempotent per PaymentIntent. In-memory stand-in for a database. No Stripe API calls. |
-| `services/stripeService.js` | **All server-side Stripe code.** Holds the secret key and wraps `paymentIntents.create` (with idempotency key), `paymentIntents.retrieve` and webhook signature verification. |
-| `public/js/stripe-checkout.js` | **All browser-side Stripe code.** Uses the publishable key and client secret to mount the Payment Element and confirm the payment. |
-| `views/checkout.hbs` | Payment form. Passes the publishable key and item id to the browser through `data-*` attributes. |
-| `views/success.hbs` | Confirmation page. Renders only data the server fetched from Stripe. |
-| `public/js/custom.js` | Converts cents to dollars for display. |
-| `scripts/replay-webhook.js` | Test helper that sends the same signed event several times to show duplicate handling. |
+The Stripe APIs I used:
 
-Stripe code is deliberately kept in `services/stripeService.js` (server) and `public/js/stripe-checkout.js` (browser), so you can read the whole integration in two short files. See also [AGENT.md](AGENT.md) for a file-by-file guide aimed at contributors and AI coding agents.
+- PaymentIntents (`create` and `retrieve`)
+- Stripe.js and the Payment Element (`confirmPayment`)
+- Webhooks (`constructEvent` to verify signatures)
+- Idempotency keys on the create call, so a retried request cannot create a second PaymentIntent
 
-Design decisions worth noting:
+The app is a plain Express server. I kept the Stripe code in two files so it is easy to find. `services/stripeService.js` holds the server side and `public/js/stripe-checkout.js` holds the browser side. The routes are in `routes/` and the books are in `catalog.js`. `services/orders.js` is a small in-memory stand-in for a database.
 
-- **Price is server-authoritative.** The client sends an item id, never an amount, so a customer cannot change what they are charged.
-- **The webhook fulfils orders, the redirect does not.** Fulfilment runs only from a signature-verified `payment_intent.succeeded` event. The success page is display only, so a dropped connection or closed tab cannot cause a paid order to go unfulfilled, and visiting `/success` cannot fulfil an unpaid one.
-- **Webhook signatures are verified against the raw body.** The webhook runs on its own Express app (port 3001) with no JSON body parser and uses `express.raw()`, because re-serialised JSON would not match the signature. Missing or invalid signatures get a 400 and no work is done.
-- **Fulfilment is idempotent.** Stripe may deliver the same event more than once, so `fulfilOrder` does nothing if the PaymentIntent has already been fulfilled.
-- **Idempotency keys on create.** The browser generates one UUID per checkout attempt and the server passes it (scoped to the item) as the `Idempotency-Key`. A retried or double-submitted request returns the original PaymentIntent rather than creating a second one. Reloading the page is a new attempt and creates a new PaymentIntent.
-- **The success page does not trust the URL.** It only reads the `pi_` ID from the query string, then retrieves the PaymentIntent from Stripe and checks its status before showing a result.
-- **No database.** As per the brief, the catalogue is a hardcoded object.
+The webhook runs as its own small Express app (`webhookServer.js`). Signature checks need the raw request body, and a JSON parser would break them.
 
-## 3. Approach, docs used and challenges
+## 3. Approach, docs and challenges
 
-**Approach.** I started with the shape of the flow (create the intent on the server, confirm on the client, verify on the server) and worked out which key belongs where: the secret key stays server-side, the publishable key is passed to the page. I then built the server route, wired up the Payment Element, and finally the confirmation page. I tested the routes, input validation and webhook handling (missing, invalid, valid and duplicate signed events) locally, then ran purchases in the browser with Stripe's test cards.
+I read the brief as two problems. The first is taking a payment. The second is knowing for sure when it has succeeded.
 
-**Docs used**
+For the first, I used a PaymentIntent with the Payment Element. It keeps the customer on my own page, and the card details go straight to Stripe. Checkout or a Payment Link would have been less work. But the brief asks for Elements, and I wanted to understand the full flow.
 
-- Stripe: [Accept a payment](https://docs.stripe.com/payments/accept-a-payment) (Payment Element and PaymentIntents)
-- Stripe: [PaymentIntents API reference](https://docs.stripe.com/api/payment_intents)
-- Stripe: [Testing](https://docs.stripe.com/testing) for test card numbers
-- Stripe: [API keys](https://docs.stripe.com/keys) for secret versus publishable key usage
-- stripe-node README for the library setup
+For the second, I did not want anything to depend on the customer's browser. Tabs get closed and connections drop. So the server decides the price, and the webhook decides when an order is fulfilled, not the success page. I built it in the order a customer would meet it: the create route, the Payment Element, the success page, then the webhook. I checked each step with `curl`, signed test events and real purchases with the test cards.
 
-**Challenges**
+Docs I used:
 
-- The scaffold pins `stripe` v8, which is old. I kept it to avoid changing the dependency set, and `automatic_payment_methods` and `paymentIntents.retrieve` work on it. A newer SDK would be worth moving to.
-- The page is server-rendered Handlebars with no front-end build step, so the Stripe.js code lives in its own static file (`public/js/stripe-checkout.js`), and the publishable key and item id are passed to it through `data-*` attributes in the template.
-- Signature verification needs the exact bytes Stripe sent. With `express.json()` mounted globally, the body is already parsed by the time it reaches the webhook, so the webhook gets its own Express app with `express.raw()`. It runs in the same process on a separate port, which keeps the in-memory order store shared.
-- With no database, order state is an in-memory map. It demonstrates the idempotent fulfilment pattern but is lost on restart.
-- Testing webhooks locally needs the Stripe CLI to forward events. I also tested the verification path by signing payloads with `stripe.webhooks.generateTestHeaderString` and checking that missing, invalid, valid and duplicate deliveries behave correctly.
-- Deciding where the confirmation data should come from. Reading amount and ID from the redirect URL would be simple but spoofable, so the success route fetches them from Stripe instead.
-- Redirect-based payment methods mean the success page can load while a payment is still `processing`, so it handles non-`succeeded` states with a clear message instead of a false confirmation.
+- [Accept a payment](https://docs.stripe.com/payments/accept-a-payment)
+- [PaymentIntents API reference](https://docs.stripe.com/api/payment_intents)
+- [Webhooks](https://docs.stripe.com/webhooks)
+- [Idempotent requests](https://docs.stripe.com/api/idempotent_requests)
+- [Testing](https://docs.stripe.com/testing)
+- [Stripe CLI](https://docs.stripe.com/stripe-cli)
 
-## 4. How I would extend this for a production application
+Challenges:
 
-- **More webhook coverage.** Handle `payment_intent.payment_failed`, `charge.refunded` and `charge.dispute.created`, deduplicate on `event.id` as well, and process events from a queue so the endpoint always responds quickly.
-- **Persistence.** Replace the in-memory order store with a database, with a unique constraint on the PaymentIntent ID. Create an order before the PaymentIntent, link them via metadata, and reuse the PaymentIntent on page refresh (keyed by order ID) rather than creating a new one each load.
-- **Server-derived idempotency keys.** Derive the key from the order ID instead of a browser-generated UUID, and add keys to any other write calls such as refunds.
-- **Customers and receipts.** Create Stripe Customers, collect billing and shipping details, enable Stripe-hosted receipts, and support saved payment methods.
-- **Products and pricing.** Move the catalogue into Stripe Products and Prices (or a database), add quantities and a cart, and use Stripe Tax for tax calculation.
-- **Refunds and disputes.** An admin view for refunds and handling of `charge.dispute.created`.
-- **Security and operations.** Rate limiting and CSRF protection on the API route, a Content Security Policy that allows only Stripe's domains, structured logging with request IDs, secrets in a secrets manager rather than `.env`, and HTTPS everywhere.
-- **Quality.** Automated tests (unit tests with a mocked Stripe client, end-to-end tests using Stripe test cards), CI, and an up-to-date `stripe` SDK with a pinned API version.
-- **UX.** Clearer loading and error states, a styled confirmation or emailed receipt, and localisation of currency and payment methods.
+- **Webhooks on localhost.** Stripe cannot reach `localhost`, so I used the CLI. It was not installed at first. Newer versions also will not run `stripe listen` without `--events`. I mixed up my ports for a while too.
+- **No database.** Orders live in a `Map`, so they disappear on restart. Nodemon restarts the app on every save, which made this easy to trip over.
+
+## 4. How I'd extend it
+
+- Store orders in a real database, with a unique constraint on the PaymentIntent ID.
+- Derive the idempotency key from an order ID. Right now the browser makes a new one on every page load, so a refresh creates a new PaymentIntent.
+- Handle more events, such as failed payments, refunds and disputes. Deduplicate on the event ID. Move the heavy work to a queue so the endpoint replies quickly.
+- Add Stripe Customers, saved cards, receipts and Stripe Tax.
+- Move the catalogue into Stripe Products and Prices, and add a cart.
+- Add automated tests, rate limiting and logging, and upgrade to a current `stripe` package.
